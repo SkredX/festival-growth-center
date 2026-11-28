@@ -66,33 +66,57 @@ const DEFAULT_MAX_STEPS = 6;
 
 export function formatProviderLabel(provider: ProviderId | "unavailable", modelId: string | null, fallback: boolean): string {
   if (provider === "unavailable") return "AI service unavailable";
-  if (provider === "gemini") {
-    if (fallback) {
-      return modelId ? `Gemini — Fallback (${modelId})` : "Gemini — Fallback";
-    }
-    return "Gemini — Primary";
+  const suffix = modelId ? ` (${modelId})` : "";
+  if (provider === "openrouter") {
+    return fallback ? `OpenRouter — Fallback${suffix}` : `OpenRouter — Primary${suffix}`;
   }
-  const modelLabel = modelId ? ` (${modelId})` : "";
-  return fallback ? `OpenRouter — Fallback${modelLabel}` : `OpenRouter — Primary${modelLabel}`;
+  return fallback ? `Gemini — Fallback${suffix}` : `Gemini — Primary${suffix}`;
 }
 
-/** Provider-side failures (timeouts, rate limits, 5xx, outages, isolated auth/config) trigger fallback; user aborts & bad input do not. */
-export function isFallbackEligibleError(err: unknown, userSignal?: AbortSignal): boolean {
-  if (userSignal?.aborted) return false;
-  if (err instanceof AiInputError) return false;
-  if (err instanceof AiConfigError) return true;
-  if (!(err instanceof Error)) return true;
+export type ProviderErrorCategory = "auth" | "rate_limit" | "timeout" | "outage" | "malformed_request" | "config" | "unknown";
+
+function redactSecrets(text: string): string {
+  return text
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+    .replace(/\b(sk-or-v1-[A-Za-z0-9_-]+|AIza[A-Za-z0-9_-]+)\b/g, "[REDACTED]");
+}
+
+export function classifyProviderError(err: unknown): { category: ProviderErrorCategory; status?: number; safeMessage: string } {
+  if (err instanceof AiInputError) {
+    return { category: "malformed_request", status: 400, safeMessage: redactSecrets(err.message) };
+  }
+  if (err instanceof AiConfigError) {
+    return { category: "config", safeMessage: redactSecrets(err.message) };
+  }
+  if (!(err instanceof Error)) {
+    return { category: "unknown", safeMessage: "Non-Error failure thrown by provider" };
+  }
 
   const status = (err as { status?: number; statusCode?: number }).status ?? (err as { statusCode?: number }).statusCode;
-  if (status === 400 || status === 422) return false;
-  if (status === 401 || status === 403 || status === 408 || status === 429 || (status !== undefined && status >= 500)) {
-    return true;
-  }
+  const msg = redactSecrets(`${err.name}: ${err.message}`).slice(0, 240);
+  const lower = msg.toLowerCase();
 
-  const msg = `${err.name} ${err.message}`.toLowerCase();
-  if (/abort|timeout|timed out|etimedout|econnreset|econnrefused|enotfound|fetch failed|rate.?limit|quota|resource.?exhausted|429|500|502|503|504|overloaded|unavailable|empty response/.test(msg)) {
-    return true;
+  if (status === 400 || status === 422) return { category: "malformed_request", status, safeMessage: msg };
+  if (status === 401 || status === 403 || /unauthorized|invalid.?api.?key|permission.?denied|forbidden/.test(lower)) {
+    return { category: "auth", status, safeMessage: msg };
   }
+  if (status === 429 || /rate.?limit|quota|resource.?exhausted|too many requests|429/.test(lower)) {
+    return { category: "rate_limit", status, safeMessage: msg };
+  }
+  if (status === 408 || /abort|timeout|timed out|etimedout/.test(lower)) {
+    return { category: "timeout", status, safeMessage: msg };
+  }
+  if ((status !== undefined && status >= 500) || /econnreset|econnrefused|enotfound|fetch failed|500|502|503|504|overloaded|unavailable|empty response/.test(lower)) {
+    return { category: "outage", status, safeMessage: msg };
+  }
+  return { category: "unknown", status, safeMessage: msg };
+}
+
+/** Provider-side failures (timeouts, rate limits, 5xx, outages, auth/config) trigger fallback; user aborts & bad input do not. */
+export function isFallbackEligibleError(err: unknown, userSignal?: AbortSignal): boolean {
+  if (userSignal?.aborted) return false;
+  const { category } = classifyProviderError(err);
+  if (category === "malformed_request") return false;
   return true;
 }
 
@@ -368,7 +392,7 @@ export async function runAnalystWithFallback(opts: AnalystRunOptions): Promise<A
   const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
 
   const primary: ProviderId = opts.preferredProvider ?? cfg.defaultProvider;
-  const order: ProviderId[] = primary === "openrouter" ? ["openrouter", "gemini"] : ["gemini", "openrouter"];
+  const order: ProviderId[] = primary === "gemini" ? ["gemini", "openrouter"] : ["openrouter", "gemini"];
 
   let primaryError: unknown = null;
 
@@ -381,10 +405,12 @@ export async function runAnalystWithFallback(opts: AnalystRunOptions): Promise<A
         const err = new AiConfigError("Gemini API key is not configured on the server.");
         if (!isFallback) {
           primaryError = err;
-          console.error("[ai] Gemini unavailable (no GEMINI_API_KEY); attempting OpenRouter fallback.");
+          console.error("[ai] Gemini primary unavailable (config: missing GEMINI_API_KEY); attempting OpenRouter fallback.");
           continue;
         }
-        throw new AiUnavailableError("AI service temporarily unavailable.");
+        const pDiag = classifyProviderError(primaryError);
+        console.error(`[ai] Both providers failed: primary=openrouter (${pDiag.category}${pDiag.status ? ` HTTP ${pDiag.status}` : ""}: ${pDiag.safeMessage}); fallback=gemini (config: missing GEMINI_API_KEY).`);
+        throw new AiUnavailableError("AI service temporarily unavailable. Please try again.");
       }
 
       try {
@@ -407,12 +433,15 @@ export async function runAnalystWithFallback(opts: AnalystRunOptions): Promise<A
           label: formatProviderLabel("gemini", cfg.geminiModel, isFallback),
         };
       } catch (err) {
+        const diag = classifyProviderError(err);
         if (!isFallback && isFallbackEligibleError(err, opts.signal)) {
           primaryError = err;
-          console.warn(`[ai] Gemini failed (${err instanceof Error ? err.message : "unknown error"}); falling back to OpenRouter (${cfg.openrouterModel}).`);
+          console.warn(`[ai] Gemini primary failed (${diag.category}${diag.status ? ` HTTP ${diag.status}` : ""}: ${diag.safeMessage}); falling back to OpenRouter (${cfg.openrouterModel}).`);
           continue;
         }
         if (err instanceof AiInputError) throw err;
+        const pDiag = primaryError ? classifyProviderError(primaryError) : null;
+        console.error(`[ai] Gemini ${isFallback ? "fallback" : "primary"} failed (${diag.category}${diag.status ? ` HTTP ${diag.status}` : ""}: ${diag.safeMessage})${pDiag ? `; prior primary failure (${pDiag.category}: ${pDiag.safeMessage})` : ""}.`);
         throw new AiUnavailableError("AI service temporarily unavailable. Please try again.");
       }
     }
@@ -422,10 +451,12 @@ export async function runAnalystWithFallback(opts: AnalystRunOptions): Promise<A
         const err = new AiConfigError("OpenRouter API key is not configured on the server.");
         if (!isFallback) {
           primaryError = err;
-          console.error("[ai] OpenRouter unavailable (no OPENROUTER_API_KEY); attempting Gemini fallback.");
+          console.error("[ai] OpenRouter primary unavailable (config: missing OPENROUTER_API_KEY); attempting Gemini fallback.");
           continue;
         }
-        throw new AiUnavailableError(primaryError instanceof Error ? "AI service temporarily unavailable. Please try again." : err.message);
+        const pDiag = classifyProviderError(primaryError);
+        console.error(`[ai] Both providers failed: primary=gemini (${pDiag.category}${pDiag.status ? ` HTTP ${pDiag.status}` : ""}: ${pDiag.safeMessage}); fallback=openrouter (config: missing OPENROUTER_API_KEY).`);
+        throw new AiUnavailableError("AI service temporarily unavailable. Please try again.");
       }
 
       try {
@@ -451,12 +482,15 @@ export async function runAnalystWithFallback(opts: AnalystRunOptions): Promise<A
           label: formatProviderLabel("openrouter", cfg.openrouterModel, isFallback),
         };
       } catch (err) {
+        const diag = classifyProviderError(err);
         if (!isFallback && isFallbackEligibleError(err, opts.signal)) {
           primaryError = err;
-          console.warn(`[ai] OpenRouter failed (${err instanceof Error ? err.message : "unknown error"}); falling back to Gemini (${cfg.geminiModel}).`);
+          console.warn(`[ai] OpenRouter primary failed (${diag.category}${diag.status ? ` HTTP ${diag.status}` : ""}: ${diag.safeMessage}); falling back to Gemini (${cfg.geminiModel}).`);
           continue;
         }
         if (err instanceof AiInputError) throw err;
+        const pDiag = primaryError ? classifyProviderError(primaryError) : null;
+        console.error(`[ai] OpenRouter ${isFallback ? "fallback" : "primary"} failed (${diag.category}${diag.status ? ` HTTP ${diag.status}` : ""}: ${diag.safeMessage})${pDiag ? `; prior primary failure (${pDiag.category}: ${pDiag.safeMessage})` : ""}.`);
         throw new AiUnavailableError("AI service temporarily unavailable. Please try again.");
       }
     }

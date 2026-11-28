@@ -32,7 +32,7 @@ export function getLatestProviderIndicator(messages: UIMessage[], hasError: bool
 export default function Chat({
   providerReady,
   providerNote,
-  defaultIndicator = { provider: "gemini", modelId: "gemini-4-hydrogen", fallback: false, label: "Gemini — Primary" },
+  defaultIndicator = { provider: "openrouter", modelId: "anthropic/claude-sonnet-4.6", fallback: false, label: "OpenRouter — Primary (anthropic/claude-sonnet-4.6)" },
 }: {
   providerReady: boolean;
   providerNote: string;

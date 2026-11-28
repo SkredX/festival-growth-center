@@ -23,7 +23,7 @@ export function SettingsForms({ settings: s, targets, campaigns, team, aiDefault
           <div><label className="label">Relative CAC alert (× overall cost/attendee)</label><input name="cac_relative_multiple" type="number" step="0.1" defaultValue={th.cac_relative_multiple} className="input" /></div>
           <div><label className="label">Min attendance conversion (0–1, blank = off)</label><input name="min_attendance_conversion" type="number" step="0.01" defaultValue={th.min_attendance_conversion ?? ""} className="input" /></div>
           <div><label className="label">Festival-wide budget limit ₹ (blank = sum of campaign budgets)</label><input name="total_budget_limit" type="number" step="1" defaultValue={th.total_budget_limit ?? ""} className="input" /></div>
-          <div><label className="label">AI provider</label><select name="ai_provider" defaultValue={s.ai_provider ?? ""} className="input"><option value="">Server default ({aiDefault})</option><option value="gemini">Gemini</option><option value="openrouter">OpenRouter</option></select></div>
+          <div><label className="label">AI provider</label><select name="ai_provider" defaultValue={s.ai_provider ?? ""} className="input"><option value="">Server default ({aiDefault})</option><option value="openrouter">OpenRouter</option><option value="gemini">Gemini</option></select></div>
           <div className="flex items-center gap-3 md:col-span-3"><button className="btn" disabled={gp}>Save settings</button><Msg s={gs} /></div>
         </form>
       </Card>

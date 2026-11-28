@@ -20,7 +20,7 @@ export default async function SettingsPage() {
       <SettingsForms settings={r.ds.settings} targets={r.ds.targets} campaigns={r.ds.campaigns.map((c) => ({ id: c.id, name: c.name }))} team={r.ds.teamMembers} aiDefault={ai.defaultProvider} />
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Card title="AI configuration (server)" note="Key values are never displayed.">
-          <ul className="space-y-1 text-sm"><li>Gemini key (primary): {ai.gemini ? <Badge tone="green">configured</Badge> : <Badge tone="amber">missing</Badge>} model <code>{ai.geminiModel}</code></li><li>OpenRouter key (fallback): {ai.openrouter ? <Badge tone="green">configured</Badge> : <Badge tone="amber">missing</Badge>} model <code>{ai.openrouterModel}</code> via <code>{ai.openrouterBaseUrl}</code></li><li>Default provider (env): <code>{ai.defaultProvider}</code></li></ul>
+          <ul className="space-y-1 text-sm"><li>OpenRouter key (primary): {ai.openrouter ? <Badge tone="green">configured</Badge> : <Badge tone="amber">missing</Badge>} model <code>{ai.openrouterModel}</code> via <code>{ai.openrouterBaseUrl}</code></li><li>Gemini key (fallback): {ai.gemini ? <Badge tone="green">configured</Badge> : <Badge tone="amber">missing</Badge>} model <code>{ai.geminiModel}</code></li><li>Default provider (env): <code>{ai.defaultProvider}</code></li></ul>
         </Card>
         <Card title="Data import status">
           <ul className="space-y-1 text-sm">{counts.map(([t, n]) => <li key={t}>{t}: <b>{n}</b> rows</li>)}</ul>

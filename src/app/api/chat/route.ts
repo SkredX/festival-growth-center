@@ -78,6 +78,7 @@ export async function POST(req: Request) {
     if (e instanceof AiInputError) {
       return Response.json({ error: e.message }, { status: 400 });
     }
+    console.error("[api/chat] AI analyst unavailable:", e instanceof Error ? `${e.name}: ${e.message}` : "unknown error");
     if (e instanceof AiUnavailableError || e instanceof AiConfigError) {
       return Response.json(
         {

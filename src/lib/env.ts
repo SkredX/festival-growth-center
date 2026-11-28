@@ -23,7 +23,7 @@ export function aiConfigStatus() {
   return {
     gemini: Boolean(geminiKey),
     openrouter: Boolean(openrouterKey),
-    defaultProvider: (process.env.AI_PROVIDER === "openrouter" ? "openrouter" : "gemini") as ProviderId,
+    defaultProvider: (process.env.AI_PROVIDER === "gemini" ? "gemini" : "openrouter") as ProviderId,
     geminiModel: process.env.GEMINI_MODEL || "gemini-4-hydrogen",
     openrouterModel: process.env.OPENROUTER_MODEL || "anthropic/claude-sonnet-4.6",
     openrouterBaseUrl,
