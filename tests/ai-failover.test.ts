@@ -9,6 +9,7 @@ import {
   classifyProviderError,
   formatProviderLabel,
   runAnalystWithFallback,
+  toGeminiInputSteps,
   type GeminiClientLike,
   type ToolDefinition,
 } from "@/lib/ai/provider";
@@ -100,9 +101,11 @@ describe("AI provider failover (OpenRouter primary -> Gemini fallback)", () => {
         }),
       }),
     );
+    const sentBody = JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body));
+    expect(sentBody.max_tokens).toBe(4096);
   });
 
-  it("2. falls back to Gemini on OpenRouter timeout, rate limit, or server error", async () => {
+  it("2. falls back to Gemini on OpenRouter HTTP 402, timeout, rate limit, or server error without retrying 402", async () => {
     const geminiClient: GeminiClientLike = {
       interactions: {
         create: vi.fn().mockResolvedValue({
@@ -111,6 +114,35 @@ describe("AI provider failover (OpenRouter primary -> Gemini fallback)", () => {
         }),
       },
     };
+
+    // HTTP 402 payment_required -> immediate fallback, no retry
+    const paymentFetch = vi.fn().mockResolvedValue(
+      new Response("This request requires more credits, or fewer max_tokens.", { status: 402 }),
+    );
+    const payRes = await runAnalystWithFallback({
+      messages: [
+        { role: "user", content: "Earlier question" },
+        { role: "assistant", content: "Earlier answer" },
+        { role: "user", content: "Follow-up" },
+      ],
+      systemPrompt: SYSTEM_PROMPT,
+      tools: makeTestTools(),
+      fetchFn: paymentFetch,
+      geminiClient,
+    });
+    expect(paymentFetch).toHaveBeenCalledTimes(1);
+    expect(payRes.provider).toBe("gemini");
+    expect(payRes.fallback).toBe(true);
+    expect(geminiClient.interactions.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: [
+          { type: "user_input", content: [{ type: "text", text: "Earlier question" }] },
+          { type: "model_output", content: [{ type: "text", text: "Earlier answer" }] },
+          { type: "user_input", content: [{ type: "text", text: "Follow-up" }] },
+        ],
+      }),
+      expect.anything(),
+    );
 
     // Timeout
     const timeoutFetch = vi.fn().mockImplementation(
@@ -250,6 +282,8 @@ describe("AI provider failover (OpenRouter primary -> Gemini fallback)", () => {
     expect(orRes.provider).toBe("openrouter");
     expect(orRes.fallback).toBe(false);
     expect(orRes.toolCalls).toHaveLength(2);
+    expect(JSON.parse(String(openrouterFetch.mock.calls[0]?.[1]?.body)).max_tokens).toBe(4096);
+    expect(JSON.parse(String(openrouterFetch.mock.calls[1]?.[1]?.body)).max_tokens).toBe(4096);
     expect(orRes.toolCalls[0].toolName).toBe("get_overview_metrics");
     expect((orRes.toolCalls[0].output as any).kpis.verifiedAttendees).toBe(1);
     expect((orRes.toolCalls[1].output as any).requiresConfirmation).toBe(true);
@@ -281,6 +315,23 @@ describe("AI provider failover (OpenRouter primary -> Gemini fallback)", () => {
     expect(gemRes.provider).toBe("gemini");
     expect(gemRes.fallback).toBe(true);
     expect(gemRes.toolCalls).toHaveLength(2);
+    expect(geminiCreate.mock.calls[1]?.[0]?.input).toEqual([
+      {
+        type: "function_result",
+        call_id: "fc-1",
+        name: "get_overview_metrics",
+        result: expect.any(String),
+      },
+      {
+        type: "function_result",
+        call_id: "fc-2",
+        name: "create_task",
+        result: expect.any(String),
+      },
+    ]);
+    expect(toGeminiInputSteps([{ role: "user", content: "Hi" }])).toEqual([
+      { type: "user_input", content: [{ type: "text", text: "Hi" }] },
+    ]);
     expect((gemRes.toolCalls[1].output as any).requiresConfirmation).toBe(true);
     expect((gemRes.toolCalls[1].output as any).status).toBe("awaiting_confirmation");
   });
@@ -295,6 +346,12 @@ describe("AI provider failover (OpenRouter primary -> Gemini fallback)", () => {
   });
 
   it("7. classifies errors, redacts secrets, and never exposes API keys to client", () => {
+    const payDiag = classifyProviderError(
+      Object.assign(new Error("This request requires more credits, or fewer max_tokens."), { status: 402 }),
+    );
+    expect(payDiag.category).toBe("payment_required");
+    expect(payDiag.status).toBe(402);
+
     const diag = classifyProviderError(
       Object.assign(new Error("Invalid Bearer sk-or-v1-secret123 and AIzaSecretKey456"), { status: 401 }),
     );

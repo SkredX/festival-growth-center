@@ -20,6 +20,8 @@ export function aiConfigStatus() {
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || "";
   const openrouterKey = process.env.OPENROUTER_API_KEY || "";
   const openrouterBaseUrl = "https://openrouter.ai/api/v1";
+  const parsedMaxTokens = Number.parseInt(process.env.OPENROUTER_MAX_TOKENS || "", 10);
+  const openrouterMaxTokens = Number.isFinite(parsedMaxTokens) && parsedMaxTokens > 0 ? parsedMaxTokens : 4096;
   return {
     gemini: Boolean(geminiKey),
     openrouter: Boolean(openrouterKey),
@@ -27,6 +29,7 @@ export function aiConfigStatus() {
     geminiModel: process.env.GEMINI_MODEL || "gemini-4-hydrogen",
     openrouterModel: process.env.OPENROUTER_MODEL || "anthropic/claude-sonnet-4.6",
     openrouterBaseUrl,
+    openrouterMaxTokens,
     openrouterSiteUrl: process.env.OPENROUTER_SITE_URL || "",
     openrouterSiteName: process.env.OPENROUTER_SITE_NAME || "Festival OS",
   };

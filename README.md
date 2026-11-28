@@ -112,6 +112,7 @@ Create a user: Supabase Dashboard → Authentication → Users → Add user (tic
 | `SUPABASE_SERVICE_ROLE_KEY` | **local only** (import script) | never add to Vercel unless you run imports there |
 | `OPENROUTER_API_KEY` | local + Vercel (server) | OpenRouter primary — https://openrouter.ai/keys |
 | `OPENROUTER_MODEL` | local + Vercel | default `anthropic/claude-sonnet-4.6` |
+| `OPENROUTER_MAX_TOKENS` | local + Vercel | default `4096` (prevents 65536-token credit reservation / HTTP 402) |
 | `OPENROUTER_SITE_URL` | local + Vercel (optional) | attribution `HTTP-Referer` header (production site URL) |
 | `OPENROUTER_SITE_NAME` | local + Vercel (optional) | attribution `X-OpenRouter-Title` header (default `Festival OS`) |
 | `GEMINI_API_KEY` | local + Vercel (server) | Gemini fallback — https://aistudio.google.com/apikey |

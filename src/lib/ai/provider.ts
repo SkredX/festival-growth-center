@@ -73,7 +73,7 @@ export function formatProviderLabel(provider: ProviderId | "unavailable", modelI
   return fallback ? `Gemini — Fallback${suffix}` : `Gemini — Primary${suffix}`;
 }
 
-export type ProviderErrorCategory = "auth" | "rate_limit" | "timeout" | "outage" | "malformed_request" | "config" | "unknown";
+export type ProviderErrorCategory = "auth" | "payment_required" | "rate_limit" | "timeout" | "outage" | "malformed_request" | "config" | "unknown";
 
 function redactSecrets(text: string): string {
   return text
@@ -97,6 +97,9 @@ export function classifyProviderError(err: unknown): { category: ProviderErrorCa
   const lower = msg.toLowerCase();
 
   if (status === 400 || status === 422) return { category: "malformed_request", status, safeMessage: msg };
+  if (status === 402 || /more credits|fewer max_tokens|payment required/.test(lower)) {
+    return { category: "payment_required", status: status ?? 402, safeMessage: msg };
+  }
   if (status === 401 || status === 403 || /unauthorized|invalid.?api.?key|permission.?denied|forbidden/.test(lower)) {
     return { category: "auth", status, safeMessage: msg };
   }
@@ -205,6 +208,13 @@ async function withTimeout<T>(fn: (signal: AbortSignal) => Promise<T>, timeoutMs
   }
 }
 
+export function toGeminiInputSteps(messages: ConversationTurn[]) {
+  return messages.map((m) => ({
+    type: m.role === "assistant" ? ("model_output" as const) : ("user_input" as const),
+    content: [{ type: "text" as const, text: m.content }],
+  }));
+}
+
 export async function runGeminiTurn(opts: {
   apiKey: string;
   modelId: string;
@@ -220,10 +230,7 @@ export async function runGeminiTurn(opts: {
   const geminiTools = toGeminiTools(opts.tools);
   const toolRecords: ToolExecutionRecord[] = [];
 
-  let nextInput: unknown = opts.messages.map((m) => ({
-    role: m.role === "assistant" ? "model" : "user",
-    content: m.content,
-  }));
+  let nextInput: unknown = toGeminiInputSteps(opts.messages);
   let previousInteractionId: string | undefined;
 
   for (let step = 0; step < opts.maxSteps; step++) {
@@ -232,7 +239,7 @@ export async function runGeminiTurn(opts: {
       input: nextInput,
       system_instruction: opts.systemPrompt,
       tools: geminiTools,
-      generation_config: { temperature: 0.2, max_output_tokens: 8192 },
+      generation_config: { temperature: 0.2, max_output_tokens: 4096 },
     };
     if (previousInteractionId) params.previous_interaction_id = previousInteractionId;
 
@@ -256,18 +263,27 @@ export async function runGeminiTurn(opts: {
       return { text, toolCalls: toolRecords };
     }
 
+    const fnCallSteps: unknown[] = [];
     const fnResults: unknown[] = [];
     for (let i = 0; i < fnCalls.length; i++) {
       const fc = fnCalls[i];
       const callId = String(fc.id ?? `gemini-call-${step}-${i}`);
       const name = String(fc.name ?? "");
-      const exec = await executeToolCall(opts.tools, name, callId, fc.arguments ?? {});
-      toolRecords.push({ toolCallId: callId, toolName: name, input: fc.arguments ?? {}, output: exec.output, errorText: exec.errorText });
+      const args = fc.arguments ?? {};
+      const exec = await executeToolCall(opts.tools, name, callId, args);
+      toolRecords.push({ toolCallId: callId, toolName: name, input: args, output: exec.output, errorText: exec.errorText });
+      fnCallSteps.push({
+        type: "function_call",
+        id: callId,
+        name,
+        arguments: typeof args === "object" && args !== null ? args : {},
+      });
       fnResults.push({
         type: "function_result",
         call_id: callId,
         name,
-        result: exec.output,
+        result: typeof exec.output === "string" ? exec.output : JSON.stringify(exec.output),
+        ...(exec.errorText ? { is_error: true } : {}),
       });
     }
 
@@ -275,7 +291,7 @@ export async function runGeminiTurn(opts: {
       previousInteractionId = interaction.id;
       nextInput = fnResults;
     } else {
-      nextInput = [...(Array.isArray(nextInput) ? nextInput : []), ...fnResults];
+      nextInput = [...(Array.isArray(nextInput) ? nextInput : []), ...fnCallSteps, ...fnResults];
     }
   }
 
@@ -286,6 +302,7 @@ export async function runOpenRouterTurn(opts: {
   apiKey: string;
   baseUrl: string;
   modelId: string;
+  maxTokens?: number;
   siteUrl?: string;
   siteName?: string;
   messages: ConversationTurn[];
@@ -300,6 +317,7 @@ export async function runOpenRouterTurn(opts: {
   const endpoint = `${opts.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const openAiTools = toOpenAITools(opts.tools);
   const toolRecords: ToolExecutionRecord[] = [];
+  const maxTokens = opts.maxTokens && opts.maxTokens > 0 ? opts.maxTokens : 4096;
 
   const chatMessages: Record<string, unknown>[] = [
     { role: "system", content: opts.systemPrompt },
@@ -318,6 +336,7 @@ export async function runOpenRouterTurn(opts: {
       model: opts.modelId,
       messages: chatMessages,
       temperature: 0.2,
+      max_tokens: maxTokens,
     };
     if (openAiTools.length > 0) {
       payload.tools = openAiTools;
@@ -464,6 +483,7 @@ export async function runAnalystWithFallback(opts: AnalystRunOptions): Promise<A
           apiKey: openrouterKey,
           baseUrl: cfg.openrouterBaseUrl,
           modelId: cfg.openrouterModel,
+          maxTokens: cfg.openrouterMaxTokens,
           siteUrl: cfg.openrouterSiteUrl,
           siteName: cfg.openrouterSiteName,
           messages: opts.messages,
