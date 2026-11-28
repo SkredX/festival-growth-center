@@ -33,7 +33,13 @@ export function toIso(v: unknown): string | null {
   const d = v instanceof Date ? v : new Date(s);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
-export const dayOf = (iso: string | null) => (iso ? iso.slice(0, 10) : null);
+const IST_OFFSET_MS = 5.5 * 3600_000;
+export const dayOf = (iso: string | null) => {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+};
 
 export function normStatus(v: unknown): string {
   const s = lower(v).replace(/[\s-]+/g, "_");
@@ -76,7 +82,13 @@ export function toRegistrations(rows: Row[]): Registration[] {
 }
 
 export function toHistory(rows: Row[]): HistoryEvent[] {
+  const seen = new Set<string>();
   return rows.map(normRow).flatMap((r, i) => {
+    const hid = str(pick(r, COLS.history_id));
+    if (hid) {
+      if (seen.has(hid)) return [];
+      seen.add(hid);
+    }
     const id = str(pick(r, COLS.registration_id));
     const at = toIso(pick(r, COLS.effective_at));
     const status = normStatus(pick(r, COLS.status));
@@ -97,12 +109,16 @@ export function toCheckins(rows: Row[]): Checkin[] {
 }
 
 export function toMarketing(rows: Row[]): MarketingDay[] {
+  const seenIds = new Set<string>();
   return rows.map(normRow).map((r) => {
     const flags = COLS.ledger_flags.map((c) => lower(r[c])).join(" | ");
     const dup = ["true", "yes", "1", "y"].includes(lower(pick(r, COLS.duplicate_flag)));
+    const aid = str(pick(r, COLS.activity_id));
+    const repeatedId = aid !== null && seenIds.has(aid);
+    if (aid) seenIds.add(aid);
     let reason: string | null = null;
     if (/draft|quote/.test(flags)) reason = "draft_quote";
-    else if (dup || /duplicate|import[ _]copy/.test(flags)) reason = "duplicate_import";
+    else if (dup || repeatedId || /duplicate|import[ _]copy/.test(flags)) reason = "duplicate_import";
     return {
       date: dayOf(toIso(pick(r, COLS.date))),
       campaign_id: str(pick(r, COLS.campaign_id)),
@@ -118,20 +134,36 @@ export function toMarketing(rows: Row[]): MarketingDay[] {
 /** Maps a free-text target name onto a canonical metric key. */
 export function canonicalMetric(raw: string): string {
   const s = raw.toLowerCase();
-  if (/attend|verified|footfall|entry/.test(s)) return "verified_attendees";
+  if (/attend|verified|footfall|entry|visitor/.test(s)) return "verified_attendees";
+  if (/identified|people/.test(s)) return "identified_external_people";
   if (/regist/.test(s)) return "registrations";
   if (/budget|spend/.test(s)) return "budget";
   if (/convers/.test(s)) return "attendance_conversion";
   return snake(raw);
 }
 
+const WIDE_TARGET_METRICS: { aliases: readonly string[]; metric: string }[] = [
+  { aliases: COLS.target_identified_people, metric: "identified_external_people" },
+  { aliases: COLS.target_registrations, metric: "registrations" },
+  { aliases: COLS.target_verified_attendees, metric: "verified_attendees" },
+  { aliases: COLS.target_budget, metric: "budget" },
+];
+
 export function toTargets(rows: Row[]): Omit<TargetVersion, "id">[] {
   return rows.map(normRow).flatMap((r) => {
-    const metric = str(pick(r, COLS.target_metric));
     const eff = dayOf(toIso(pick(r, COLS.target_effective)));
-    const value = num(pick(r, COLS.target_value));
-    if (!metric || !eff) return [];
-    return [{ metric: canonicalMetric(metric), value, effective_from: eff, campaign_id: null, source_type: "historical_actual" as const, note: `source target: ${metric}` }];
+    if (!eff) return [];
+    const metric = str(pick(r, COLS.target_metric));
+    if (metric) {
+      const value = num(pick(r, COLS.target_value));
+      return [{ metric: canonicalMetric(metric), value, effective_from: eff, campaign_id: null, source_type: "historical_actual" as const, note: `source target: ${metric}` }];
+    }
+    const version = str(pick(r, COLS.target_version));
+    return WIDE_TARGET_METRICS.flatMap(({ aliases, metric: m }) => {
+      const raw = pick(r, aliases);
+      if (raw === undefined) return [];
+      return [{ metric: m, value: num(raw), effective_from: eff, campaign_id: null, source_type: "historical_actual" as const, note: version ?? `source target: ${m}` }];
+    });
   });
 }
 
@@ -144,7 +176,7 @@ export function sourceCampaignToApp(row: Row): Omit<AppCampaign, "id"> | null {
     channel: str(pick(r, COLS.channel)), description: str(r["description"]), objective: str(r["objective"]),
     audience: str(pick(r, ["audience", "target_audience"])), owner: str(pick(r, COLS.owner)),
     budget: Math.max(0, num(pick(r, COLS.budget))), target_registrations: null, target_attendees: null,
-    start_date: dayOf(toIso(pick(r, ["start_date", "start"]))), end_date: dayOf(toIso(pick(r, ["end_date", "end"]))),
+    start_date: dayOf(toIso(pick(r, COLS.campaign_start))), end_date: dayOf(toIso(pick(r, COLS.campaign_end))),
     status: "completed", source_type: "historical_actual", notes: null,
   };
 }

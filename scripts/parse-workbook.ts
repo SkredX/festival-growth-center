@@ -22,28 +22,51 @@ if (!fs.existsSync(SRC)) {
   process.exit(1);
 }
 
-const wb = XLSX.read(fs.readFileSync(SRC), { cellDates: true });
+const wb = XLSX.read(fs.readFileSync(SRC), { cellDates: false, cellNF: true });
 fs.mkdirSync(OUT, { recursive: true });
 
-const esc = (v: unknown) => {
-  if (v === null || v === undefined) return "";
-  const s = v instanceof Date ? v.toISOString() : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Format an Excel serial date/datetime cell in Asia/Kolkata (+05:30) without UTC day-shift. */
+const formatCell = (cell: XLSX.CellObject | undefined): string => {
+  if (!cell || cell.v === null || cell.v === undefined) return "";
+  const fmt = cell.z !== undefined ? String(cell.z) : "";
+  if (cell.t === "n" && fmt && XLSX.SSF.is_date(fmt)) {
+    const d = XLSX.SSF.parse_date_code(cell.v as number);
+    if (d) {
+      const datePart = `${d.y}-${pad(d.m)}-${pad(d.d)}`;
+      if (!/h|s/i.test(fmt)) return datePart;
+      return `${datePart}T${pad(d.H)}:${pad(d.M)}:${pad(d.S)}+05:30`;
+    }
+  }
+  return String(cell.v);
 };
+
+const esc = (s: string) => (/[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 
 const summary: Record<string, { rows: number; columns: string[] }> = {};
 for (const name of wb.SheetNames) {
   const key = SHEETS[name.trim().toLowerCase()];
   if (!key) { console.warn(`Skipping unrecognised sheet: ${name}`); continue; }
-  const grid = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, defval: "" });
+  const ws = wb.Sheets[name];
+  const grid = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" });
   // header row = first row with >= 2 non-empty cells (sheets may begin with a title line)
   const h = Math.max(0, grid.findIndex((r) => r.filter((c) => String(c).trim() !== "").length >= 2));
   const headers = (grid[h] ?? []).map((c, i) => snake(String(c)) || `col_${i + 1}`);
-  const body = grid.slice(h + 1).filter((r) => r.some((c) => String(c).trim() !== ""));
-  const lines = [headers.join(","), ...body.map((r) => headers.map((_, i) => esc(r[i])).join(","))];
+  const lines = [headers.join(",")];
+  let rowCount = 0;
+  for (let r = h + 1; r < grid.length; r++) {
+    const row = grid[r];
+    if (!row || !row.some((c) => String(c).trim() !== "")) continue;
+    rowCount++;
+    lines.push(headers.map((_, c) => {
+      const cell = ws[XLSX.utils.encode_cell({ r, c })];
+      return esc(cell ? formatCell(cell) : String(row[c] ?? ""));
+    }).join(","));
+  }
   fs.writeFileSync(path.join(OUT, `${key}.csv`), lines.join("\n") + "\n");
-  summary[key] = { rows: body.length, columns: headers };
-  console.log(`${key}.csv  rows=${body.length}  cols=${headers.length}`);
+  summary[key] = { rows: rowCount, columns: headers };
+  console.log(`${key}.csv  rows=${rowCount}  cols=${headers.length}`);
 }
 
 const dict = [

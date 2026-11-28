@@ -6,9 +6,13 @@ import type { AppCampaign, Dataset, Filters, SourceType, TargetVersion } from "@
 
 const COMPLETED_STATUSES = new Set(["confirmed", "waitlisted", "cancelled"]);
 export const safeDiv = (a: number, b: number): number | null => (b > 0 ? a / b : null);
-const day = (iso: string) => iso.slice(0, 10);
-const endOfDay = (d: string) => `${d}T23:59:59.999Z`;
-const startOfDay = (d: string) => `${d}T00:00:00.000Z`;
+const IST_OFFSET_MS = 5.5 * 3600_000;
+const day = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+};
+const endOfDay = (d: string) => new Date(`${d}T23:59:59.999+05:30`).toISOString();
+const startOfDay = (d: string) => new Date(`${d}T00:00:00.000+05:30`).toISOString();
 
 // ---------- primitives (individually tested) ----------
 
@@ -190,7 +194,8 @@ export function computeOverview(ds: Dataset, f: Filters = {}): Overview {
   });
 
   const campaignBudget = s.campaigns.filter((c) => c.status !== "archived").reduce((a, c) => a + c.budget, 0);
-  const totalBudget = ds.settings.thresholds.total_budget_limit ?? campaignBudget;
+  const budgetTarget = targetAsOf(ds.targets, "budget", s.asOf)?.value ?? null;
+  const totalBudget = ds.settings.thresholds.total_budget_limit ?? (campaignBudget > 0 ? campaignBudget : budgetTarget ?? 0);
   const attendeeTarget = targetAsOf(ds.targets, "verified_attendees", s.asOf)?.value ?? null;
 
   // trends
