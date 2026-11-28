@@ -1,0 +1,90 @@
+name: Import Historical Data to Supabase
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  import-historical-data:
+    name: Import processed CSVs to Supabase
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Pre-import checks (secrets and required CSVs)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NEXT_PUBLIC_SUPABASE_URL:-}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+            echo "::error::Missing required repository secrets: NEXT_PUBLIC_SUPABASE_URL and/or SUPABASE_SERVICE_ROLE_KEY."
+            exit 1
+          fi
+
+          REQUIRED_FILES=(
+            "data/processed/event.csv"
+            "data/processed/targets.csv"
+            "data/processed/campaigns.csv"
+            "data/processed/daily_marketing.csv"
+            "data/processed/people.csv"
+            "data/processed/engagements.csv"
+            "data/processed/registrations.csv"
+            "data/processed/registration_history.csv"
+            "data/processed/checkins.csv"
+          )
+
+          for f in "${REQUIRED_FILES[@]}"; do
+            if [ ! -s "$f" ]; then
+              echo "::error::Required processed CSV missing or empty: $f"
+              exit 1
+            fi
+            rows=$(( $(wc -l < "$f") - 1 ))
+            echo "Verified $f ($rows data rows)"
+          done
+
+      - name: Run historical data import
+        id: import
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          npm run data:import 2>&1 | tee import_output.log
+
+      - name: Write import summary
+        if: always()
+        run: |
+          {
+            echo "## Historical Data Import Summary"
+            echo ""
+            if [ "${{ steps.import.outcome }}" = "success" ]; then
+              echo "**Status:** Succeeded"
+            else
+              echo "**Status:** Failed"
+            fi
+            echo ""
+            echo "### Processed CSVs & Database Operations"
+            echo '```'
+            if [ -f import_output.log ]; then
+              grep -E '^(source_|app campaigns:|targets:|Import complete\.)' import_output.log || true
+            else
+              echo "Import step did not run (pre-import check failed)."
+            fi
+            echo '```'
+            echo ""
+            echo "_Excluded documentation CSVs (not imported): \`read_me.csv\`, \`field_guide.csv\`._"
+          } >> "$GITHUB_STEP_SUMMARY"
