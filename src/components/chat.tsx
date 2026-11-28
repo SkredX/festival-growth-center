@@ -4,6 +4,7 @@ import { DefaultChatTransport, type UIMessage } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Badge } from "@/components/ui";
+import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { inr, int, pct } from "@/lib/utils/format";
 
 const SUGGESTIONS = ["Which campaign has the highest CAC?", "Which campaign has the most verified attendees?", "Where is the largest funnel drop-off?", "How much marketing budget remains?", "Which campaigns are underperforming and what should we do?", "What is our unique audience reach?"];
@@ -82,7 +83,13 @@ function Message({ m }: { m: UIMessage }) {
     <div className={user ? "flex justify-end" : ""}>
       <div className={user ? "max-w-[80%] rounded-lg bg-brand-600 px-3 py-2 text-sm text-white" : "max-w-full space-y-2 text-sm"}>
         {m.parts.map((p: any, i) => {
-          if (p.type === "text") return <p key={i} className="whitespace-pre-wrap">{p.text}</p>;
+          if (p.type === "text") {
+            return user ? (
+              <p key={i} className="whitespace-pre-wrap">{p.text}</p>
+            ) : (
+              <MarkdownRenderer key={i} content={p.text} />
+            );
+          }
           if (typeof p.type === "string" && p.type.startsWith("tool-")) return <ToolPart key={i} name={p.type.slice(5)} part={p} />;
           return null;
         })}

@@ -10,3 +10,21 @@ body { @apply bg-slate-50 text-slate-800 antialiased; }
 .btn-ghost { @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50; }
 .th { @apply px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500; }
 .td { @apply px-3 py-2 text-sm; }
+
+/* Markdown, KaTeX, and syntax-highlighted code blocks in AI Growth Analyst */
+.festival-markdown .katex-display {
+  @apply my-2.5 overflow-x-auto overflow-y-hidden py-1.5 text-center;
+}
+.festival-markdown .katex {
+  font-size: 1em;
+}
+.festival-markdown .hljs-keyword,
+.festival-markdown .hljs-selector-tag,
+.festival-markdown .hljs-built_in { color: #93c5fd; }
+.festival-markdown .hljs-string,
+.festival-markdown .hljs-attr { color: #86efac; }
+.festival-markdown .hljs-number,
+.festival-markdown .hljs-literal { color: #fcd34d; }
+.festival-markdown .hljs-comment { color: #94a3b8; font-style: italic; }
+.festival-markdown .hljs-title,
+.festival-markdown .hljs-function { color: #c4b5fd; }
