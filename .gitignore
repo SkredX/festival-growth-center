@@ -1,0 +1,47 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# builds
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+next-env.d.ts
+coverage/
+
+# secrets - NEVER commit
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+service-account*.json
+
+# logs / debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*~
+
+# vercel / supabase local
+.vercel
+supabase/.temp/
+supabase/.branches/
+
+# Original assignment workbook: kept locally, not distributed via Git by default.
+# Remove this line only if you are sure the workbook may be published.
+data/source/*.xlsx
+data/source/~$*

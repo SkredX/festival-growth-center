@@ -1,0 +1,19 @@
+# Minimal config for the Supabase CLI (`supabase start` for a local stack, `supabase db push` for a linked project).
+project_id = "festival-growth-center"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+
+[db]
+port = 54322
+major_version = 15
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+enable_signup = true   # local only; disable for production in the dashboard unless you want open sign-up
+
+[auth.email]
+enable_confirmations = false
