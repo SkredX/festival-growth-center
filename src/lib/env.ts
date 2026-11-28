@@ -13,15 +13,21 @@ export function supabaseConfig(): { url: string; key: string } | { error: string
   return { url: r.data.NEXT_PUBLIC_SUPABASE_URL, key: r.data.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY };
 }
 
-export type ProviderId = "gemini" | "grok";
+export type ProviderId = "gemini" | "openrouter";
 
 /** Never logs or returns key values - only whether they exist. */
 export function aiConfigStatus() {
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || "";
+  const openrouterKey = process.env.OPENROUTER_API_KEY || "";
+  const openrouterBaseUrl = "https://openrouter.ai/api/v1";
   return {
-    gemini: Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY),
-    grok: Boolean(process.env.XAI_API_KEY),
-    defaultProvider: (process.env.AI_PROVIDER === "grok" ? "grok" : "gemini") as ProviderId,
-    geminiModel: process.env.GEMINI_MODEL || "gemini-2.5-flash",
-    grokModel: process.env.GROK_MODEL || "grok-4",
+    gemini: Boolean(geminiKey),
+    openrouter: Boolean(openrouterKey),
+    defaultProvider: (process.env.AI_PROVIDER === "openrouter" ? "openrouter" : "gemini") as ProviderId,
+    geminiModel: process.env.GEMINI_MODEL || "gemini-4-hydrogen",
+    openrouterModel: process.env.OPENROUTER_MODEL || "anthropic/claude-sonnet-4.6",
+    openrouterBaseUrl,
+    openrouterSiteUrl: process.env.OPENROUTER_SITE_URL || "",
+    openrouterSiteName: process.env.OPENROUTER_SITE_NAME || "Festival OS",
   };
 }

@@ -37,7 +37,7 @@ export interface Settings {
   reporting_from: string | null;
   reporting_to: string | null;
   thresholds: Thresholds;
-  ai_provider: "gemini" | "grok" | null;
+  ai_provider: "gemini" | "openrouter" | null;
 }
 export interface Dataset {
   people: Person[]; engagements: Engagement[]; registrations: Registration[]; history: HistoryEvent[];

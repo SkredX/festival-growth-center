@@ -3,13 +3,13 @@
 A growth-management web app for a festival marketing team (RISA Labs Growth APM assignment, **Challenge A — Attendee Growth**; example strategy: IIT Delhi / Delhi-NCR students).
 North-star metric: **unique verified external attendees**.
 
-> **Status honesty.** Built and verified locally: type-check, ESLint, production build, 18 analytics unit tests, parser/validator smoke test on a throwaway synthetic workbook, and unconfigured-server behaviour. **Not verified here** (no credentials/network in the build environment): live Supabase (migrations, RLS, auth, RPCs), live Gemini/Grok calls, and the real `Attendee Dataset.xlsx` (it was not in the workspace). See [Known limitations](#known-limitations).
+> **Status honesty.** Built and verified locally: type-check, ESLint, production build, automated analytics & AI failover tests, parser/validator smoke test on a throwaway synthetic workbook, and unconfigured-server behaviour. **Not verified here** (no credentials/network in the build environment): live Supabase (migrations, RLS, auth, RPCs), live Gemini/OpenRouter calls, and the real `Attendee Dataset.xlsx` (it was not in the workspace). See [Known limitations](#known-limitations).
 
 ## 1. Problem and objectives
 Answer five questions: how are campaigns performing; where are we losing potential attendees; which campaigns deserve more money; what should we do next; can an insight become a task or decision.
 
 ## 2. Stack
-Next.js 15 (App Router) · React 19 · TypeScript · Tailwind · Recharts · Lucide · Supabase (Postgres, Auth, SSR) · Zod · Vercel AI SDK 5 (Gemini default, Grok optional) · Vitest.
+Next.js 15 (App Router) · React 19 · TypeScript · Tailwind · Recharts · Lucide · Supabase (Postgres, Auth, SSR) · Zod · Vercel AI SDK 5 (Gemini primary, OpenRouter fallback) · Vitest.
 
 ## 3. Architecture
 ```
@@ -76,7 +76,9 @@ Source labels: `historical_actual`, `planning_assumption`, `user_created`, `simu
 
 ## 8. AI Growth Analyst
 * Server-side only; `/api/chat` requires auth and is rate limited (`AI_RATE_LIMIT_PER_MIN`, in-memory per instance).
-* Provider via Vercel AI SDK: **Gemini** default, **Grok** optional; selected by `AI_PROVIDER` or in Settings; models from `GEMINI_MODEL` / `GROK_MODEL`.
+* Primary provider: **Google Gemini** (`@google/genai` Interactions API, default `GEMINI_MODEL=gemini-4-hydrogen`, key `GEMINI_API_KEY`).
+* Automatic fallback provider: **OpenRouter** (`https://openrouter.ai/api/v1/chat/completions`, default `OPENROUTER_MODEL=anthropic/claude-sonnet-4.6`, key `OPENROUTER_API_KEY`). If Gemini fails due to timeout, rate limit, server error, outage, or provider-side auth/config failure, `/api/chat` automatically retries the same request on OpenRouter while preserving conversation history and tool access.
+* The UI displays the active provider indicator (`Gemini — Primary`, `OpenRouter — Fallback (anthropic/claude-sonnet-4.6)`, or `AI service unavailable`).
 * Tools (Zod-validated, aggregate-only, no PII, no SQL): `get_overview_metrics`, `get_campaign_performance`, `compare_campaigns`, `get_funnel_metrics`, `get_budget_status` (with optional what-if), `get_attendance_trend`, `get_registration_status`, `get_task_status`, `get_campaign_details`, `create_task`, `update_campaign`.
 * **Confirmation workflow.** `create_task` and `update_campaign` have no write path: they return a *proposal* (task card, or before/after table). The UI shows **Confirm / Dismiss**; only Confirm calls `POST /api/actions/confirm`, which re-validates with Zod, runs the transactional RPC under the user's RLS session and logs the actor. The task then appears in Execution.
 * The system prompt requires: numbers only from tools, period + provenance stated, Observed → Calculated → Interpretation → Assumptions → Proposed action, uncertainty and sample-size flags, and honesty about unsupported questions (e.g. unique reach).
@@ -108,10 +110,13 @@ Create a user: Supabase Dashboard → Authentication → Users → Add user (tic
 | `NEXT_PUBLIC_SUPABASE_URL` | local + Vercel | safe for browser |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | local + Vercel | anon/publishable key |
 | `SUPABASE_SERVICE_ROLE_KEY` | **local only** (import script) | never add to Vercel unless you run imports there |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | local + Vercel (server) | Gemini — https://aistudio.google.com/apikey |
-| `XAI_API_KEY` | local + Vercel (server) | Grok — https://console.x.ai |
-| `AI_PROVIDER` | local + Vercel | `gemini` or `grok` |
-| `GEMINI_MODEL`, `GROK_MODEL` | local + Vercel | model ids (check provider docs; defaults in `.env.example` may need updating) |
+| `GEMINI_API_KEY` | local + Vercel (server) | Gemini primary — https://aistudio.google.com/apikey |
+| `GEMINI_MODEL` | local + Vercel | default `gemini-4-hydrogen` |
+| `OPENROUTER_API_KEY` | local + Vercel (server) | OpenRouter fallback — https://openrouter.ai/keys |
+| `OPENROUTER_MODEL` | local + Vercel | default `anthropic/claude-sonnet-4.6` |
+| `OPENROUTER_SITE_URL` | local + Vercel (optional) | attribution `HTTP-Referer` header (production site URL) |
+| `OPENROUTER_SITE_NAME` | local + Vercel (optional) | attribution `X-OpenRouter-Title` header (default `Festival OS`) |
+| `AI_PROVIDER` | local + Vercel | `gemini` (default, with OpenRouter fallback) or `openrouter` |
 | `NEXT_PUBLIC_ALLOW_SIGNUP` | local + Vercel | `false` recommended |
 | `AI_RATE_LIMIT_PER_MIN` | optional | default 12 |
 

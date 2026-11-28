@@ -42,7 +42,7 @@ export const settingsInput = z.object({
   cac_relative_multiple: z.coerce.number().min(1).max(10),
   min_attendance_conversion: z.preprocess((v) => (blank(v) === null ? null : Number(v)), z.number().min(0).max(1).nullable()),
   total_budget_limit: z.preprocess((v) => (blank(v) === null ? null : Number(v)), z.number().min(0).nullable()),
-  ai_provider: z.preprocess(blank, z.enum(["gemini", "grok"]).nullable().optional()),
+  ai_provider: z.preprocess(blank, z.enum(["gemini", "openrouter"]).nullable().optional()),
 });
 
 /** Payloads the AI may PROPOSE; executed only by /api/actions/confirm after an explicit click. */

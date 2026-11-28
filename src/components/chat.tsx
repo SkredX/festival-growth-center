@@ -9,7 +9,35 @@ import { inr, int, pct } from "@/lib/utils/format";
 const SUGGESTIONS = ["Which campaign has the highest CAC?", "Which campaign has the most verified attendees?", "Where is the largest funnel drop-off?", "How much marketing budget remains?", "Which campaigns are underperforming and what should we do?", "What is our unique audience reach?"];
 const FRIENDLY: Record<string, string> = { get_overview_metrics: "Overview metrics", get_campaign_performance: "Campaign performance", compare_campaigns: "Campaign comparison", get_funnel_metrics: "Funnel metrics", get_budget_status: "Budget status", get_attendance_trend: "Attendance trend", get_registration_status: "Registration status", get_task_status: "Task status", get_campaign_details: "Campaign details", create_task: "Task proposal", update_campaign: "Campaign change proposal" };
 
-export default function Chat({ providerReady, providerNote }: { providerReady: boolean; providerNote: string }) {
+export interface ProviderIndicator {
+  provider: "gemini" | "openrouter" | "unavailable";
+  modelId: string | null;
+  fallback: boolean;
+  label: string;
+}
+
+export function getLatestProviderIndicator(messages: UIMessage[], hasError: boolean, defaultIndicator: ProviderIndicator): ProviderIndicator {
+  if (hasError) {
+    return { provider: "unavailable", modelId: null, fallback: false, label: "AI service unavailable" };
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "assistant") continue;
+    const part = (m.parts ?? []).find((p: any) => p.type === "data-provider" && p.data);
+    if (part) return (part as any).data as ProviderIndicator;
+  }
+  return defaultIndicator;
+}
+
+export default function Chat({
+  providerReady,
+  providerNote,
+  defaultIndicator = { provider: "gemini", modelId: "gemini-4-hydrogen", fallback: false, label: "Gemini — Primary" },
+}: {
+  providerReady: boolean;
+  providerNote: string;
+  defaultIndicator?: ProviderIndicator;
+}) {
   const sessionId = useMemo(() => crypto.randomUUID(), []);
   const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat", body: { sessionId } }), [sessionId]);
   const { messages, sendMessage, status, error } = useChat({ transport });
@@ -17,10 +45,20 @@ export default function Chat({ providerReady, providerNote }: { providerReady: b
   const busy = status === "submitted" || status === "streaming";
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, status]);
   const send = (t: string) => { if (t.trim() && !busy) { sendMessage({ text: t }); setInput(""); } };
+  const activeIndicator = getLatestProviderIndicator(messages, Boolean(error), providerReady ? defaultIndicator : { provider: "unavailable", modelId: null, fallback: false, label: "AI service unavailable" });
 
   return (
     <div className="card flex h-[calc(100vh-11rem)] min-h-[480px] flex-col">
       {!providerReady && <div className="border-b border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{providerNote}</div>}
+      <div className="flex items-center justify-between border-b border-slate-100 px-4 py-1.5 text-xs text-slate-500">
+        <span>Active model</span>
+        <span className="inline-flex items-center gap-1.5" data-testid="provider-indicator">
+          <Badge tone={activeIndicator.provider === "unavailable" ? "red" : activeIndicator.fallback ? "amber" : "green"}>
+            {activeIndicator.label}
+          </Badge>
+          {activeIndicator.modelId && <code className="text-[11px] text-slate-400">{activeIndicator.modelId}</code>}
+        </span>
+      </div>
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
         {messages.length === 0 && (
           <div><p className="mb-3 text-sm text-slate-500">Ask about campaigns, budget, funnel and execution. Every number comes from the analytics engine; write actions need your confirmation.</p>
